@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+            https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="20261127100000-create-table-files" author="PhamPhucThien">
+        <preConditions onFail="MARK_RAN">
+            <not><tableExists tableName="files"/></not>
+        </preConditions>
+        <comment>Metadata file upload lên Cloudinary (giấy chứng nhận doanh nghiệp, video nháp KOC). Không lưu nội dung file.</comment>
+
+        <sql>
+            CREATE TABLE files (
+                id                  uuid,
+                owner_user_id       uuid,
+                purpose             varchar(40),
+                status              varchar(20),
+                provider            varchar(20),
+                public_id           varchar(300),
+                resource_type       varchar(10),
+                delivery_type       varchar(20),
+                version             bigint,
+                original_filename   varchar(255),
+                content_type        varchar(100),
+                format              varchar(20),
+                declared_bytes      bigint,
+                bytes               bigint,
+                duration_sec        double precision,
+                reject_reason       varchar(255),
+                context_campaign_id uuid,
+                context_task_id     uuid,
+                entity_type         varchar(40),
+                entity_id           uuid,
+                expires_at          timestamptz,
+                ready_at            timestamptz,
+                attached_at         timestamptz,
+                deleted_at          timestamptz,
+                remote_deleted_at   timestamptz,
+                created_at          timestamptz,
+                created_by          varchar(255),
+                updated_at          timestamptz,
+                updated_by          varchar(255)
+            );
+            CREATE INDEX idx_files_id ON files (id);
+            CREATE INDEX idx_files_owner_created ON files (owner_user_id, created_at);
+            CREATE INDEX idx_files_owner_status ON files (owner_user_id, status);
+            CREATE INDEX idx_files_status_expires ON files (status, expires_at);
+            CREATE INDEX idx_files_status_ready ON files (status, ready_at);
+            CREATE INDEX idx_files_entity ON files (entity_type, entity_id);
+        </sql>
+
+        <rollback>
+            <sql>DROP TABLE files;</sql>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>
