@@ -49,7 +49,7 @@ Response `201`:
     "overwrite": "false",
     "public_id": "ko-sync/dev/drafts/0b6e…",
     "timestamp": "1795…",
-    "type": "private",
+    "type": "authenticated",
     "api_key": "…",
     "signature": "…"
   },

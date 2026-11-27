@@ -11,7 +11,7 @@ Loại file (khai trong `application.yml`, client chỉ gửi tên):
 
 **Hướng dẫn tích hợp chi tiết (request/response mẫu, code FE, API nội bộ, mã lỗi): [docs/USAGE.md](docs/USAGE.md).**
 
-Mọi file ở delivery type **private**: không có link public, chỉ tải được qua link ký có `expires_at`.
+Mọi file ở delivery type **authenticated**: cả bản gốc lẫn bản biến đổi (đổi cỡ, nén…) đều cần chữ ký, không ai tự tạo biến đổi qua URL được. Service chỉ cấp link tải ký có `expires_at`. Kiểu `private` không dùng nữa vì Cloudinary để bản biến đổi của nó public (kiểm trên dev: `.../image/private/w_100/<public_id>.jpg` trả 200 không cần chữ ký). File `private` cũ vẫn tra / cấp link / xoá được theo cột `delivery_type`.
 
 ## Luồng
 
@@ -69,5 +69,5 @@ Swagger: `http://localhost:8091/swagger-ui.html`.
 
 ## Cloudinary cần bật
 
-- Settings → Security → **Strict transformations**: không cho người ngoài tự tạo biến thể từ file.
+- Settings → Security → **Strict transformations** (nên bật thêm): chặn tạo biến đổi tự do trên mọi file của tài khoản. Không bắt buộc vì file mới ở kiểu `authenticated`.
 - Gói Free giới hạn video 100 MB / file, image / raw 10 MB, Admin API 500 request / giờ (bước complete và job usage dùng Admin API).

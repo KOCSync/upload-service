@@ -300,24 +300,26 @@ class UploadServiceTest {
         }
 
         @Override
-        public UploadForm signUpload(String publicId, String resourceType, Set<String> formats, Instant timestamp) {
+        public UploadForm signUpload(String publicId, String resourceType, String deliveryType, Set<String> formats,
+                                     Instant timestamp) {
             return new UploadForm("https://upload.test/" + resourceType,
                     Map.of("public_id", publicId, "signature", "sig"));
         }
 
         @Override
-        public Optional<RemoteResource> find(String publicId, String resourceType) {
+        public Optional<RemoteResource> find(String publicId, String resourceType, String deliveryType) {
             return Optional.ofNullable(objects.get(publicId));
         }
 
         @Override
-        public void destroy(String publicId, String resourceType) {
+        public void destroy(String publicId, String resourceType, String deliveryType) {
             objects.remove(publicId);
             destroyed.add(publicId);
         }
 
         @Override
-        public String downloadUrl(String publicId, String resourceType, String format, Instant expiresAt,
+        public String downloadUrl(String publicId, String resourceType, String deliveryType, String format,
+                                  Instant expiresAt,
                                   boolean attachment) {
             return "https://dl.test/" + publicId + "?format=" + format + "&expires_at=" + expiresAt.getEpochSecond();
         }

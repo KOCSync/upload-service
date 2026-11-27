@@ -37,7 +37,8 @@ import java.util.UUID;
 public class UploadService implements UploadUseCase, InternalFileUseCase {
 
     static final String PROVIDER = "CLOUDINARY";
-    static final String DELIVERY_TYPE = "private";
+    /** authenticated: bản gốc và mọi bản biến đổi đều cần chữ ký (private để lộ bản biến đổi nếu chưa bật Strict transformations). */
+    static final String DELIVERY_TYPE = "authenticated";
     private static final Duration MIN_URL_TTL = Duration.ofSeconds(60);
     private static final System.Logger log = System.getLogger(UploadService.class.getName());
 
@@ -104,7 +105,7 @@ public class UploadService implements UploadUseCase, InternalFileUseCase {
                     cleanContentType(command.contentType()), command.size(), command.campaignId(),
                     command.taskId(), now.plus(limits.pendingTtl()), now, who, FileStatus.PENDING));
         });
-        MediaStoragePort.UploadForm form = storage.signUpload(publicId, rule.resourceType(), rule.formats(), now);
+        MediaStoragePort.UploadForm form = storage.signUpload(publicId, rule.resourceType(), DELIVERY_TYPE, rule.formats(), now);
         return new UploadTicket(created.id(), form.url(), form.params(), rule.resourceType(), rule.maxBytes(),
                 created.expiresAt());
     }
@@ -123,7 +124,7 @@ public class UploadService implements UploadUseCase, InternalFileUseCase {
         }
         requireStorage();
         PurposeRule rule = rule(file.purpose());
-        RemoteResource remote = storage.find(file.publicId(), file.resourceType())
+        RemoteResource remote = storage.find(file.publicId(), file.resourceType(), file.deliveryType())
                 .orElseThrow(() -> new InvalidFileStateException("Chưa thấy file trên kho lưu trữ — tải lên chưa xong"));
 
         String reason = violation(rule, remote);
@@ -214,7 +215,7 @@ public class UploadService implements UploadUseCase, InternalFileUseCase {
             effective = limits.maxUrlTtl();
         }
         Instant expiresAt = clock.instant().plus(effective);
-        return new SignedUrl(storage.downloadUrl(file.publicId(), file.resourceType(), file.format(), expiresAt,
+        return new SignedUrl(storage.downloadUrl(file.publicId(), file.resourceType(), file.deliveryType(), file.format(), expiresAt,
                 attachment), expiresAt);
     }
 
@@ -270,7 +271,7 @@ public class UploadService implements UploadUseCase, InternalFileUseCase {
     private void destroyQuietly(UUID fileId, String who) {
         try {
             StoredFile file = get(fileId);
-            storage.destroy(file.publicId(), file.resourceType());
+            storage.destroy(file.publicId(), file.resourceType(), file.deliveryType());
             tx.inTransaction(() -> {
                 StoredFile locked = lock(fileId);
                 locked.markRemoteDeleted(clock.instant(), who);

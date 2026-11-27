@@ -32,10 +32,11 @@ import java.util.StringJoiner;
 import java.util.TreeMap;
 
 /**
- * Cloudinary REST (không dùng SDK). Mọi object ở delivery type {@code private}:
+ * Cloudinary REST (không dùng SDK). Delivery type theo từng file: {@code authenticated} (mặc định cho file mới;
+ * bản gốc và bản biến đổi đều cần chữ ký, không tạo được biến đổi qua URL) hoặc {@code private} (file cũ):
  * <ul>
  *   <li>upload: trình duyệt POST thẳng {@code /v1_1/<cloud>/<resource_type>/upload} với form đã ký</li>
- *   <li>find: Admin API {@code GET /v1_1/<cloud>/resources/<resource_type>/private/<public_id>} (Basic Auth;
+ *   <li>find: Admin API {@code GET /v1_1/<cloud>/resources/<resource_type>/<type>/<public_id>} (Basic Auth;
  *       gói free 500 request / giờ)</li>
  *   <li>destroy: Upload API {@code POST /v1_1/<cloud>/<resource_type>/destroy} (đã ký)</li>
  *   <li>downloadUrl: {@code /v1_1/<cloud>/<resource_type>/download?...&expires_at=} (private_download_url)</li>
@@ -46,7 +47,7 @@ import java.util.TreeMap;
 @Component
 public class CloudinaryStorageAdapter implements MediaStoragePort {
 
-    private static final String DELIVERY_TYPE = "private";
+    private static final Set<String> DELIVERY_TYPES = Set.of("authenticated", "private");
     private static final String PUBLIC_ID_PATTERN = "^[a-z0-9-]+(/[a-z0-9-]+)*$";
     private static final Set<String> RESOURCE_TYPES = Set.of("image", "video", "raw");
 
@@ -69,14 +70,15 @@ public class CloudinaryStorageAdapter implements MediaStoragePort {
     }
 
     @Override
-    public UploadForm signUpload(String publicId, String resourceType, Set<String> formats, Instant timestamp) {
-        check(publicId, resourceType);
+    public UploadForm signUpload(String publicId, String resourceType, String deliveryType, Set<String> formats,
+                                 Instant timestamp) {
+        check(publicId, resourceType, deliveryType);
         Map<String, String> params = new TreeMap<>();
         params.put("allowed_formats", String.join(",", formats.stream().sorted().toList()));
         params.put("overwrite", "false");
         params.put("public_id", publicId);
         params.put("timestamp", Long.toString(timestamp.getEpochSecond()));
-        params.put("type", DELIVERY_TYPE);
+        params.put("type", deliveryType);
         String signature = CloudinarySigner.sign(params, props.apiSecret());
         Map<String, String> form = new LinkedHashMap<>(params);
         form.put("api_key", props.apiKey());
@@ -85,11 +87,11 @@ public class CloudinaryStorageAdapter implements MediaStoragePort {
     }
 
     @Override
-    public Optional<RemoteResource> find(String publicId, String resourceType) {
-        check(publicId, resourceType);
+    public Optional<RemoteResource> find(String publicId, String resourceType, String deliveryType) {
+        check(publicId, resourceType, deliveryType);
         try {
             String body = client.get()
-                    .uri(URI.create(api("resources/" + resourceType + "/" + DELIVERY_TYPE + "/" + publicId)))
+                    .uri(URI.create(api("resources/" + resourceType + "/" + deliveryType + "/" + publicId)))
                     .header(HttpHeaders.AUTHORIZATION, basicAuth())
                     .retrieve()
                     .body(String.class);
@@ -109,13 +111,13 @@ public class CloudinaryStorageAdapter implements MediaStoragePort {
     }
 
     @Override
-    public void destroy(String publicId, String resourceType) {
-        check(publicId, resourceType);
+    public void destroy(String publicId, String resourceType, String deliveryType) {
+        check(publicId, resourceType, deliveryType);
         Map<String, String> params = new TreeMap<>();
         params.put("invalidate", "true");
         params.put("public_id", publicId);
         params.put("timestamp", Long.toString(Instant.now().getEpochSecond()));
-        params.put("type", DELIVERY_TYPE);
+        params.put("type", deliveryType);
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         params.forEach(form::add);
         form.add("api_key", props.apiKey());
@@ -139,9 +141,9 @@ public class CloudinaryStorageAdapter implements MediaStoragePort {
     }
 
     @Override
-    public String downloadUrl(String publicId, String resourceType, String format, Instant expiresAt,
-                              boolean attachment) {
-        check(publicId, resourceType);
+    public String downloadUrl(String publicId, String resourceType, String deliveryType, String format,
+                              Instant expiresAt, boolean attachment) {
+        check(publicId, resourceType, deliveryType);
         if (format == null || !format.matches("^[a-z0-9]{1,10}$")) {
             throw new IllegalArgumentException("format không hợp lệ");
         }
@@ -153,7 +155,7 @@ public class CloudinaryStorageAdapter implements MediaStoragePort {
         params.put("format", format);
         params.put("public_id", publicId);
         params.put("timestamp", Long.toString(Instant.now().getEpochSecond()));
-        params.put("type", DELIVERY_TYPE);
+        params.put("type", deliveryType);
         String signature = CloudinarySigner.sign(params, props.apiSecret());
         StringJoiner query = new StringJoiner("&");
         params.forEach((k, v) -> query.add(k + "=" + encode(v)));
@@ -193,9 +195,10 @@ public class CloudinaryStorageAdapter implements MediaStoragePort {
                 (props.apiKey() + ":" + props.apiSecret()).getBytes(StandardCharsets.UTF_8));
     }
 
-    private static void check(String publicId, String resourceType) {
-        if (publicId == null || !publicId.matches(PUBLIC_ID_PATTERN) || !RESOURCE_TYPES.contains(resourceType)) {
-            throw new IllegalArgumentException("public_id / resource_type không hợp lệ");
+    private static void check(String publicId, String resourceType, String deliveryType) {
+        if (publicId == null || !publicId.matches(PUBLIC_ID_PATTERN) || !RESOURCE_TYPES.contains(resourceType)
+                || !DELIVERY_TYPES.contains(deliveryType)) {
+            throw new IllegalArgumentException("public_id / resource_type / type không hợp lệ");
         }
     }
 

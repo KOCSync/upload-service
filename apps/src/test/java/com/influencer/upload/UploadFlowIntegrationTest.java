@@ -90,7 +90,7 @@ class UploadFlowIntegrationTest {
         String publicId = params.get("public_id").asText();
         assertThat(publicId).isEqualTo("ko-sync/test/certificates/" + fileId);
         assertThat(ticket.get("uploadUrl").asText()).endsWith("/v1_1/demo-cloud/image/upload");
-        assertThat(params.get("type").asText()).isEqualTo("private");
+        assertThat(params.get("type").asText()).isEqualTo("authenticated");
         assertThat(params.get("overwrite").asText()).isEqualTo("false");
         assertThat(params.get("allowed_formats").asText()).isEqualTo("jpg,pdf,png");
         assertThat(params.get("api_key").asText()).isEqualTo(API_KEY);
@@ -136,7 +136,7 @@ class UploadFlowIntegrationTest {
         assertThat(uri.getPath()).isEqualTo("/v1_1/demo-cloud/image/download");
         Map<String, String> query = parseQuery(uri.getRawQuery());
         assertThat(query).containsEntry("public_id", publicId).containsEntry("format", "pdf")
-                .containsEntry("type", "private").containsEntry("attachment", "true").containsKey("expires_at");
+                .containsEntry("type", "authenticated").containsEntry("attachment", "true").containsKey("expires_at");
         assertThat(query.get("signature")).isEqualTo(CloudinarySigner.sign(query, SECRET));
 
         mvc.perform(delete("/api/v1/internal/files/{id}", fileId).header("X-Internal-Secret", INTERNAL))
@@ -243,16 +243,16 @@ class UploadFlowIntegrationTest {
                         send(ex, 401, "{}");
                         return;
                     }
-                    // resources/<resource_type>/private/<public_id>
+                    // resources/<resource_type>/authenticated/<public_id>
                     String[] parts = path.split("/", 4);
                     Map<String, Object> obj = objects.get(parts[3]);
-                    if (obj == null || !"private".equals(parts[2]) || !parts[1].equals(obj.get("resource_type"))) {
+                    if (obj == null || !"authenticated".equals(parts[2]) || !parts[1].equals(obj.get("resource_type"))) {
                         send(ex, 404, "{\"error\":{\"message\":\"Resource not found\"}}");
                         return;
                     }
                     Map<String, Object> body = new HashMap<>(obj);
                     body.put("public_id", parts[3]);
-                    body.put("type", "private");
+                    body.put("type", "authenticated");
                     send(ex, 200, JSON.writeValueAsString(body));
                 } else if (path.endsWith("/destroy") && "POST".equals(ex.getRequestMethod())) {
                     Map<String, String> form = parseQuery(new String(ex.getRequestBody().readAllBytes(),
@@ -260,6 +260,10 @@ class UploadFlowIntegrationTest {
                     if (!API_KEY.equals(form.get("api_key"))
                             || !CloudinarySigner.sign(form, SECRET).equals(form.get("signature"))) {
                         send(ex, 401, "{\"error\":{\"message\":\"Invalid Signature\"}}");
+                        return;
+                    }
+                    if (!"authenticated".equals(form.get("type"))) {
+                        send(ex, 200, "{\"result\":\"not found\"}");
                         return;
                     }
                     boolean existed = objects.remove(form.get("public_id")) != null;

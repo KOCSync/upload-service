@@ -58,7 +58,7 @@ public class FileMaintenanceService implements FileMaintenanceUseCase {
         }
         for (StoredFile f : files.findAwaitingRemoteDelete(limits.cleanupBatch())) {
             try {
-                storage.destroy(f.publicId(), f.resourceType());
+                storage.destroy(f.publicId(), f.resourceType(), f.deliveryType());
                 tx.inTransaction(() -> {
                     StoredFile locked = files.findByIdForUpdate(f.id()).orElseThrow();
                     locked.markRemoteDeleted(clock.instant(), SYSTEM);
