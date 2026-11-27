@@ -1,0 +1,23 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:upload;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+  liquibase:
+    enabled: false
+
+app:
+  security:
+    jwk-set-uri: http://localhost:1/jwks.json
+  internal:
+    secret: test-internal-secret-0123456789abcdef
+  cloudinary:
+    cloud-name: demo-cloud
+    api-key: "123456789"
+    api-secret: test-api-secret
+  upload:
+    folder-prefix: ko-sync/test
+    jobs-enabled: false
