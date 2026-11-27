@@ -70,6 +70,14 @@ app:
         folder: drafts
         requires-campaign: true
         daily-bytes: ${UPLOAD_DRAFT_DAILY_BYTES:2GB}
+      "[TASK_SUBMISSION]":
+        role: koc
+        formats: jpg,png,jpeg
+        max-bytes: ${UPLOAD_TASK_SUBMISSION_MAX_BYTES:10MB}
+        resource-type: image
+        folder: task-submissions
+        requires-campaign: true
+        daily-bytes: ${UPLOAD_TASK_SUBMISSION_DAILY_BYTES:200MB}
       "[BUSINESS_CERTIFICATE]":
         role: business
         formats: jpg,png,pdf
