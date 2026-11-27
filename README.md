@@ -9,6 +9,8 @@ Loại file (khai trong `application.yml`, client chỉ gửi tên):
 | `CONTENT_DRAFT` | koc | mp4 | 100 MB (`UPLOAD_DRAFT_MAX_BYTES`) | `<prefix>/drafts/<fileId>` |
 | `BUSINESS_CERTIFICATE` | business | jpg, png, pdf | 5 MB | `<prefix>/certificates/<fileId>` |
 
+**Hướng dẫn tích hợp chi tiết (request/response mẫu, code FE, API nội bộ, mã lỗi): [docs/USAGE.md](docs/USAGE.md).**
+
 Mọi file ở delivery type **private**: không có link public, chỉ tải được qua link ký có `expires_at`.
 
 ## Luồng
@@ -41,7 +43,7 @@ Sau F5, FE gọi `GET /api/v1/uploads?purpose=&campaignId=&taskId=` để lấy 
 | GET | `/api/v1/internal/files/{fileId}/url?ttl=&attachment=` | nội bộ |
 | DELETE | `/api/v1/internal/files/{fileId}` | nội bộ |
 
-Mã lỗi: `UPL_001` 404, `UPL_002` 409 (chưa tải xong / hết hạn / sai trạng thái), `UPL_003` 400 (file thật sai), `UPL_004` 429 (quota), `UPL_005` 503 (Cloudinary chưa cấu hình / lỗi / cầu dao), `AUTH_001` 403.
+Mã lỗi: `UPL_001` 404, `UPL_002` 409 (chưa tải xong / hết hạn / sai trạng thái), `UPL_003` 400 (file thật sai), `REQ_003` 400 (khai sai lúc xin chữ ký), `UPL_004` 429 (quota), `UPL_005` 503 (Cloudinary chưa cấu hình / lỗi / cầu dao), `AUTH_001` 403.
 
 ## Chống spam
 
