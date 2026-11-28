@@ -4,6 +4,7 @@ import com.influencer.upload.core.application.port.in.Actor;
 import com.influencer.upload.core.application.port.in.AttachCommand;
 import com.influencer.upload.core.application.port.in.CreateUploadCommand;
 import com.influencer.upload.core.application.port.in.InternalFileUseCase;
+import com.influencer.upload.core.application.port.in.ReplaceCommand;
 import com.influencer.upload.core.application.port.in.SignedUrl;
 import com.influencer.upload.core.application.port.in.UploadTicket;
 import com.influencer.upload.core.application.port.in.UploadUseCase;
@@ -231,6 +232,49 @@ public class UploadService implements UploadUseCase, InternalFileUseCase {
         if (file.remoteDeletedAt() == null) {
             destroyQuietly(fileId, who);
         }
+    }
+
+    @Override
+    public boolean replace(ReplaceCommand c, String caller) {
+        if (c == null || c.oldFileId() == null || c.newFileId() == null || c.ownerUserId() == null
+                || c.entityType() == null || c.entityType().isBlank() || c.entityId() == null) {
+            throw new IllegalArgumentException("oldFileId, newFileId, ownerUserId, entityType, entityId bắt buộc");
+        }
+        if (c.oldFileId().equals(c.newFileId())) {
+            throw new IllegalArgumentException("oldFileId và newFileId trùng nhau");
+        }
+        String who = service(caller);
+        StoredFile deleted = tx.inTransaction(() -> {
+            // Khoá theo thứ tự id cố định: hai event chéo nhau không deadlock.
+            boolean oldFirst = c.oldFileId().compareTo(c.newFileId()) < 0;
+            StoredFile first = lock(oldFirst ? c.oldFileId() : c.newFileId());
+            StoredFile second = lock(oldFirst ? c.newFileId() : c.oldFileId());
+            StoredFile oldFile = oldFirst ? first : second;
+            StoredFile newFile = oldFirst ? second : first;
+
+            if (!newFile.ownerUserId().equals(c.ownerUserId()) || !oldFile.ownerUserId().equals(c.ownerUserId())) {
+                throw new OperationNotPermittedException("File không thuộc người dùng này");
+            }
+            if (!newFile.attachedTo(c.entityType(), c.entityId())) {
+                throw new OperationNotPermittedException("File mới chưa gắn vào bản ghi này");
+            }
+            if (!oldFile.purpose().equals(newFile.purpose())) {
+                throw new OperationNotPermittedException("Hai file khác mục đích");
+            }
+            if (!c.entityType().equals(oldFile.entityType()) || !c.entityId().equals(oldFile.entityId())) {
+                throw new OperationNotPermittedException("File cũ không thuộc bản ghi này");
+            }
+            if (oldFile.status() == FileStatus.DELETED) {
+                return null;   // event gửi lại
+            }
+            oldFile.delete(clock.instant(), who);
+            return files.save(oldFile);
+        });
+        if (deleted == null) {
+            return false;
+        }
+        destroyQuietly(deleted.id(), who);
+        return true;
     }
 
     // ------------------------------------------------------------------ nội bộ

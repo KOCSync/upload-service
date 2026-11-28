@@ -255,6 +255,67 @@ class UploadServiceTest {
         assertThat(storage.destroyed).contains(ready.params().get("public_id"));
     }
 
+    // ------------------------------------------------------------------ replace (event upload.file-replaced)
+
+    private StoredFile attachedCert(UUID owner, UUID entityId) {
+        UploadTicket t = service.createUpload(new Actor(owner, "business"),
+                new CreateUploadCommand("BUSINESS_CERTIFICATE", "giay.pdf", MB, "application/pdf", null, null));
+        storage.put(t.params().get("public_id"), new RemoteResource(MB, "pdf", "image", 1, null));
+        service.complete(new Actor(owner, "business"), t.fileId());
+        return service.attach(t.fileId(),
+                new AttachCommand(owner, "BUSINESS_CERTIFICATE", "certificate", entityId, null, null), "business-service");
+    }
+
+    @Test
+    void replaceDeletesOldAndDestroysRemoteIdempotent() {
+        UUID cert = UUID.randomUUID();
+        StoredFile oldFile = attachedCert(OTHER, cert);
+        StoredFile newFile = attachedCert(OTHER, cert);
+        var cmd = new com.influencer.upload.core.application.port.in.ReplaceCommand(
+                oldFile.id(), newFile.id(), "certificate", cert, OTHER);
+
+        assertThat(service.replace(cmd, "business-service")).isTrue();
+        StoredFile gone = files.byId.get(oldFile.id());
+        assertThat(gone.status()).isEqualTo(FileStatus.DELETED);
+        assertThat(gone.remoteDeletedAt()).isNotNull();
+        assertThat(storage.destroyed).containsExactly(oldFile.publicId());
+        assertThat(files.byId.get(newFile.id()).status()).isEqualTo(FileStatus.ATTACHED);
+
+        assertThat(service.replace(cmd, "business-service")).isFalse();   // event gửi lại
+        assertThat(storage.destroyed).hasSize(1);
+    }
+
+    @Test
+    void replaceRefusesMismatchedFiles() {
+        UUID cert = UUID.randomUUID();
+        StoredFile oldFile = attachedCert(OTHER, cert);
+        StoredFile otherEntity = attachedCert(OTHER, UUID.randomUUID());
+        UUID stranger = UUID.randomUUID();
+        StoredFile strangersFile = attachedCert(stranger, cert);
+
+        // file mới gắn vào bản ghi khác
+        assertThatThrownBy(() -> service.replace(new com.influencer.upload.core.application.port.in.ReplaceCommand(
+                oldFile.id(), otherEntity.id(), "certificate", cert, OTHER), "x"))
+                .isInstanceOf(OperationNotPermittedException.class);
+        // file cũ không thuộc bản ghi trong event
+        assertThatThrownBy(() -> service.replace(new com.influencer.upload.core.application.port.in.ReplaceCommand(
+                otherEntity.id(), oldFile.id(), "certificate", cert, OTHER), "x"))
+                .isInstanceOf(OperationNotPermittedException.class);
+        // file của người khác
+        assertThatThrownBy(() -> service.replace(new com.influencer.upload.core.application.port.in.ReplaceCommand(
+                strangersFile.id(), oldFile.id(), "certificate", cert, OTHER), "x"))
+                .isInstanceOf(OperationNotPermittedException.class);
+        assertThatThrownBy(() -> service.replace(new com.influencer.upload.core.application.port.in.ReplaceCommand(
+                UUID.randomUUID(), oldFile.id(), "certificate", cert, OTHER), "x"))
+                .isInstanceOf(FileNotFoundException.class);
+        assertThatThrownBy(() -> service.replace(new com.influencer.upload.core.application.port.in.ReplaceCommand(
+                oldFile.id(), oldFile.id(), "certificate", cert, OTHER), "x"))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(files.byId.get(oldFile.id()).status()).isEqualTo(FileStatus.ATTACHED);
+        assertThat(storage.destroyed).isEmpty();
+    }
+
     // ------------------------------------------------------------------ fakes
 
     static final class MutableClock extends Clock {
