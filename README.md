@@ -7,6 +7,7 @@ Loại file (khai trong `application.yml`, client chỉ gửi tên):
 | purpose | Role | Định dạng | Tối đa | Thư mục Cloudinary |
 |---|---|---|---|---|
 | `CONTENT_DRAFT` | koc | mp4 | 100 MB (`UPLOAD_DRAFT_MAX_BYTES`) | `<prefix>/drafts/<fileId>` |
+| `TASK_SUBMISSION` | koc | jpg, png, jpeg | 10 MB | `<prefix>/task-submissions/<fileId>` |
 | `BUSINESS_CERTIFICATE` | business | jpg, png, pdf | 5 MB | `<prefix>/certificates/<fileId>` |
 
 Mọi file ở delivery type **private**: không có link public, chỉ tải được qua link ký có `expires_at`.
