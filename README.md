@@ -44,6 +44,29 @@ Sau F5, FE gọi `GET /api/v1/uploads?purpose=&campaignId=&taskId=` để lấy 
 
 Mã lỗi: `UPL_001` 404, `UPL_002` 409 (chưa tải xong / hết hạn / sai trạng thái), `UPL_003` 400 (file thật sai), `UPL_004` 429 (quota), `UPL_005` 503 (Cloudinary chưa cấu hình / lỗi / cầu dao), `AUTH_001` 403.
 
+## Ghi đè file (event `upload.file-replaced`)
+
+Bản ghi nghiệp vụ đổi sang file mới thì file cũ phải bị xoá, cả trên Cloudinary.
+
+```
+1. FE upload file mới → complete (như thường)
+2. Service nghiệp vụ: attach file mới (sync) → ghi đè fileId trong bản ghi
+   → cùng transaction ghi outbox → publisher gửi Kafka topic upload.file-replaced, key = entityId
+3. upload-service consume → file cũ DELETED → destroy trên Cloudinary (lỗi thì job dọn thử lại)
+```
+
+Payload:
+
+```json
+{"eventId":"…","eventType":"FILE_REPLACED","producer":"business-service",
+ "oldFileId":"…","newFileId":"…","entityType":"certificate","entityId":"…",
+ "ownerUserId":"…","occurredAt":"2026-11-29T03:00:00Z"}
+```
+
+Chỉ xoá khi: file mới đã ATTACHED vào đúng `entityType` / `entityId`, file cũ thuộc cùng bản ghi đó, cả hai cùng chủ (`ownerUserId`) và cùng purpose. Sai một điều kiện thì bỏ qua, ghi log, không thử lại. Event gửi lại (at-least-once) không có tác dụng gì thêm. Lỗi tạm thời (DB) thử lại 3 lần rồi sang `upload.file-replaced.DLT`.
+
+Bật bằng `UPLOAD_FILE_REPLACED_LISTENER_ENABLED=true` + `KAFKA_BOOTSTRAP_SERVERS` (tắt mặc định).
+
 ## Chống spam
 
 - Role theo purpose; `CONTENT_DRAFT` bắt buộc `campaignId`.

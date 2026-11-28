@@ -28,7 +28,29 @@ spring:
     enabled: ${LIQUIBASE_ENABLED:false}
     change-log: classpath:db/changelog/db.changelog-master.xml
 
+  # Kafka — chỉ dùng khi bật app.events.file-replaced.enabled (consumer + gửi DLT).
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: upload-service
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      auto-offset-reset: earliest
+      # Commit offset sau khi listener trả về (đã ghi DB). Gửi lại thì replace() idempotent.
+      enable-auto-commit: false
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+    listener:
+      ack-mode: RECORD
+
 app:
+  events:
+    # Service nghiệp vụ ghi đè file → event upload.file-replaced → xoá file cũ (DB + Cloudinary).
+    # Tắt mặc định: local / test không cần Kafka.
+    file-replaced:
+      enabled: ${UPLOAD_FILE_REPLACED_LISTENER_ENABLED:false}
+      topic: ${UPLOAD_FILE_REPLACED_TOPIC:upload.file-replaced}
   security:
     jwk-set-uri: ${JWK_SET_URI:http://localhost:8081/.well-known/jwks.json}
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}

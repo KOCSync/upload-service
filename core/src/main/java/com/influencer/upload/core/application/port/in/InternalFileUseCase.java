@@ -16,4 +16,13 @@ public interface InternalFileUseCase {
     SignedUrl signedUrl(UUID fileId, Duration ttl, boolean attachment);
 
     void delete(UUID fileId, String caller);
+
+    /**
+     * Xoá file cũ sau khi bản ghi nghiệp vụ đã chuyển sang file mới.
+     *
+     * @return true nếu lần này xoá file cũ; false nếu file cũ đã xoá từ trước (event gửi lại)
+     * Ném IllegalArgumentException khi thiếu trường / hai id trùng; OperationNotPermittedException khi hai file
+     * không khớp chủ / entity / purpose hoặc file mới chưa gắn; FileNotFoundException khi không có file.
+     */
+    boolean replace(ReplaceCommand command, String caller);
 }
