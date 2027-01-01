@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -47,18 +48,23 @@ public class InternalFileController {
         this.useCase = useCase;
     }
 
+    /**
+     * Kiểm secret TRƯỚC khi Spring đọc/validate body và path (@ModelAttribute chạy trước khi resolve tham số
+     * của handler): người không có secret luôn nhận 403/404, không biết được luật validation của body.
+     */
+    @ModelAttribute
+    void requireSecret(@RequestHeader(name = "X-Internal-Secret", required = false) String header) {
+        check(header);
+    }
+
     @PostMapping("/{fileId}/attach")
     public InternalFileResponse attach(@PathVariable UUID fileId, @Valid @RequestBody AttachRequest request,
-                                       @RequestHeader(name = "X-Internal-Secret", required = false) String header,
                                        @RequestHeader(name = "X-Caller", required = false) String caller) {
-        check(header);
         return InternalFileResponse.of(useCase.attach(fileId, request.toCommand(), caller));
     }
 
     @GetMapping("/{fileId}")
-    public InternalFileResponse get(@PathVariable UUID fileId,
-                                    @RequestHeader(name = "X-Internal-Secret", required = false) String header) {
-        check(header);
+    public InternalFileResponse get(@PathVariable UUID fileId) {
         return InternalFileResponse.of(useCase.get(fileId));
     }
 
@@ -66,18 +72,14 @@ public class InternalFileController {
     @GetMapping("/{fileId}/url")
     public SignedUrlResponse url(@PathVariable UUID fileId,
                                  @RequestParam(defaultValue = "300") long ttl,
-                                 @RequestParam(defaultValue = "false") boolean attachment,
-                                 @RequestHeader(name = "X-Internal-Secret", required = false) String header) {
-        check(header);
+                                 @RequestParam(defaultValue = "false") boolean attachment) {
         return SignedUrlResponse.of(useCase.signedUrl(fileId, Duration.ofSeconds(ttl), attachment));
     }
 
     @DeleteMapping("/{fileId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable UUID fileId,
-                       @RequestHeader(name = "X-Internal-Secret", required = false) String header,
                        @RequestHeader(name = "X-Caller", required = false) String caller) {
-        check(header);
         useCase.delete(fileId, caller);
     }
 

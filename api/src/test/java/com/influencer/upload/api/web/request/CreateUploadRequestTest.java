@@ -2,7 +2,6 @@ package com.influencer.upload.api.web.request;
 
 import com.influencer.upload.core.domain.model.FileStatus;
 import com.influencer.upload.core.domain.model.StoredFile;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -25,8 +24,10 @@ import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -266,18 +267,12 @@ class CreateUploadRequestTest extends ApiWebMvcTestBase {
     }
 
     @Test
-    @Disabled("BUG: GlobalExceptionHandler bắt Throwable nên Content-Type không phải JSON trả 500 SYS_001 thay vì 415")
     void saiFormat_contentTypeKhôngPhảiJson_415() throws Exception {
         mvc.perform(post(URL).with(business()).contentType(MediaType.TEXT_PLAIN).content(cert("a.pdf", 1)))
-                .andExpect(status().isUnsupportedMediaType());
-    }
-
-    @Test
-    void saiFormat_contentTypeKhôngPhảiJson_hiệnTrạngTrả500() throws Exception {
-        mvc.perform(post(URL).with(business()).contentType(MediaType.TEXT_PLAIN).content(cert("a.pdf", 1)))
-                .andExpectAll(error(500, "SYS_001"));
+                .andExpectAll(error(415, "REQ_005"));
         verify(files, never()).save(any());
     }
+
 
     // ------------------------------------------------------------------ biên
 
@@ -443,31 +438,31 @@ class CreateUploadRequestTest extends ApiWebMvcTestBase {
 
     // ------------------------------------------------------------------ BUG
 
-    /** Ghi nhận: size thập phân bị Jackson cắt phần lẻ (1.9 → 1) và nhận luôn, không báo lỗi. */
-    @Test
-    void saiScale_sizeThậpPhân_hiệnTrạngBịCắt() throws Exception {
-        mvc.perform(post(URL).with(business()).contentType(JSON).content(cert("a.pdf", "1.9")))
-                .andExpect(status().isCreated());
-        assertThat(savedFile().declaredBytes()).isEqualTo(1);
-    }
 
     @Test
-    @Disabled("BUG: size thập phân (1.9) bị cắt thành 1 và được nhận — dung lượng khai báo phải là số nguyên byte, mong đợi 400")
     void saiScale_sizeThậpPhân_400() throws Exception {
         mvc.perform(post(URL).with(business()).contentType(JSON).content(cert("a.pdf", "1.9")))
-                .andExpect(status().isBadRequest());
+                .andExpectAll(malformed());
+        verify(files, never()).save(any());
+    }
+
+    /** Số nguyên viết dạng thập phân (1.0) cũng bị từ chối: web/mobile gửi File.size là số nguyên. */
+    @Test
+    void saiScale_sizeDạng1Chấm0_400() throws Exception {
+        mvc.perform(post(URL).with(business()).contentType(JSON).content(cert("a.pdf", "1.0")))
+                .andExpectAll(malformed());
     }
 
     @Test
-    @Disabled("BUG: GlobalExceptionHandler bắt Throwable nên sai method (PUT) trả 500 SYS_001 thay vì 405")
     void saiMethod_405() throws Exception {
         mvc.perform(put(URL).with(business()).contentType(JSON).content(cert("a.pdf", 1)))
-                .andExpect(status().isMethodNotAllowed());
+                .andExpectAll(error(405, "REQ_004"))
+                .andExpect(header().exists("Allow"));
     }
 
     @Test
-    void saiMethod_hiệnTrạngTrả500() throws Exception {
-        mvc.perform(put(URL).with(business()).contentType(JSON).content(cert("a.pdf", 1)))
-                .andExpectAll(error(500, "SYS_001"));
+    void đườngDẫnKhôngTồnTại_404() throws Exception {
+        mvc.perform(get(URL + "/khong-co/gi-ca").with(business())).andExpectAll(error(404, "NOT_FOUND"));
     }
+
 }

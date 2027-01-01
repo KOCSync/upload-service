@@ -2,6 +2,7 @@ package com.influencer.upload.api.web.request;
 
 import com.influencer.upload.api.security.SecurityConfig;
 import com.influencer.upload.api.web.InternalFileController;
+import com.influencer.upload.api.web.StrictJsonMvcConfig;
 import com.influencer.upload.api.web.UploadController;
 import com.influencer.upload.api.web.error.GlobalExceptionHandler;
 import com.influencer.upload.core.application.port.out.FileRepositoryPort;
@@ -87,7 +88,7 @@ public abstract class ApiWebMvcTestBase {
             10, 50, 10, 5, 80, 95, Duration.ofHours(1), 50);
 
     @TestConfiguration
-    @Import({SecurityConfig.class, GlobalExceptionHandler.class, UploadController.class,
+    @Import({SecurityConfig.class, GlobalExceptionHandler.class, StrictJsonMvcConfig.class, UploadController.class,
             InternalFileController.class})
     static class Wiring {
         @Bean
