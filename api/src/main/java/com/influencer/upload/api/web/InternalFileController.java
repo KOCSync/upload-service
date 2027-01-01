@@ -50,7 +50,8 @@ public class InternalFileController {
 
     /**
      * Kiểm secret TRƯỚC khi Spring đọc/validate body và path (@ModelAttribute chạy trước khi resolve tham số
-     * của handler): người không có secret luôn nhận 403/404, không biết được luật validation của body.
+     * của handler): người không có secret nhận 403 (secret sai/thiếu) hoặc 404 (chưa cấu hình secret), không biết
+     * được luật validation của body/path. Riêng sai method (405) sinh ra ở bước mapping, trước bước này.
      */
     @ModelAttribute
     void requireSecret(@RequestHeader(name = "X-Internal-Secret", required = false) String header) {
