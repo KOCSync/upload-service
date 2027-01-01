@@ -9,7 +9,17 @@ import com.influencer.upload.core.domain.exception.UploadRejectedException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
@@ -20,6 +30,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -51,14 +62,49 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler({HttpMessageNotReadableException.class,
             MissingServletRequestParameterException.class,
+            MissingRequestHeaderException.class,
+            MissingServletRequestPartException.class,
+            MultipartException.class,
             MethodArgumentTypeMismatchException.class})
     public ResponseEntity<ErrorResponse> handleMalformed(Exception ex, HttpServletRequest request) {
         return build(ErrorCode.REQ_002, "Malformed request: " + request.getRequestURI(), null);
     }
 
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMethod(HttpRequestMethodNotSupportedException ex) {
+        HttpHeaders headers = ex.getHeaders(); // Allow: các method được hỗ trợ
+        return ResponseEntity.status(ErrorCode.REQ_004.getStatus()).headers(headers)
+                .body(ErrorResponse.of(ErrorCode.REQ_004, "Method " + ex.getMethod() + " not supported", null));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMediaType(HttpMediaTypeNotSupportedException ex) {
+        return ResponseEntity.status(ErrorCode.REQ_005.getStatus()).headers(ex.getHeaders())
+                .body(ErrorResponse.of(ErrorCode.REQ_005, "Unsupported content type", null));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
+    public ResponseEntity<ErrorResponse> handleNotAcceptable(HttpMediaTypeNotAcceptableException ex) {
+        return build(ErrorCode.REQ_006, "Not acceptable", null);
+    }
+
+    @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
+    public ResponseEntity<ErrorResponse> handleNoRoute(Exception ex) {
+        return build(ErrorCode.NOT_FOUND, "Not found", null);
+    }
+
     @ExceptionHandler(ResponseStatusException.class)
     public ResponseEntity<ErrorResponse> handleStatus(ResponseStatusException ex) {
-        return build(ErrorCode.NOT_FOUND, "Not found", null);
+        int status = ex.getStatusCode().value();
+        if (status == 404) {
+            return build(ErrorCode.NOT_FOUND, ex.getReason() != null ? ex.getReason() : "Not found", null);
+        }
+        // Giữ đúng status + reason + header của ResponseStatusException khác 404 (hiện chưa có chỗ nào ném).
+        ErrorCode code = ex.getStatusCode().is5xxServerError() ? ErrorCode.SYS_001 : ErrorCode.REQ_002;
+        HttpStatus httpStatus = HttpStatus.resolve(status);
+        String error = httpStatus != null ? httpStatus.getReasonPhrase() : code.getError();
+        return ResponseEntity.status(ex.getStatusCode()).headers(ex.getHeaders())
+                .body(new ErrorResponse(LocalDateTime.now(), code.getCode(), status, error, ex.getReason(), null));
     }
 
     @ExceptionHandler(AccessDeniedException.class)

@@ -2,7 +2,6 @@ package com.influencer.upload.api.web.request;
 
 import com.influencer.upload.core.domain.model.FileStatus;
 import com.influencer.upload.core.domain.model.StoredFile;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -115,16 +114,20 @@ class InternalFileRequestTest extends ApiWebMvcTestBase {
         }
 
         @Test
-        @Disabled("BUG: @Valid @RequestBody chạy trước check(secret) → người không có secret gửi body sai nhận 400 "
-                + "(lộ luật validation) thay vì 403")
         void quyền_thiếuSecretVàBodySai_403() throws Exception {
             mvc.perform(post(BASE + fileId + "/attach").contentType(JSON).content("{}")).andExpectAll(forbidden());
         }
 
         @Test
-        void quyền_thiếuSecretVàBodySai_hiệnTrạngTrả400() throws Exception {
-            mvc.perform(post(BASE + fileId + "/attach").contentType(JSON).content("{}")).andExpectAll(validation());
+        void quyền_thiếuSecretVàBodyKhôngPhảiJson_403() throws Exception {
+            mvc.perform(post(BASE + fileId + "/attach").contentType(JSON).content("{not json")).andExpectAll(forbidden());
         }
+
+        @Test
+        void quyền_thiếuSecretVàIdSaiFormat_403() throws Exception {
+            mvc.perform(get(BASE + "not-a-uuid")).andExpectAll(forbidden());
+        }
+
     }
 
     // ================================================================== attach
