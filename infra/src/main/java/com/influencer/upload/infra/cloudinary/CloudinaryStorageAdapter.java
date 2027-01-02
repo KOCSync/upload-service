@@ -60,6 +60,7 @@ public class CloudinaryStorageAdapter implements MediaStoragePort {
     private final RestClient client;
     private final ObjectMapper mapper;
     private final HttpClient headClient;
+    private static final Duration HEAD_READ_TIMEOUT = Duration.ofSeconds(20);
 
     public CloudinaryStorageAdapter(CloudinaryProperties props, ObjectMapper mapper) {
         this.props = props;
@@ -145,12 +146,36 @@ public class CloudinaryStorageAdapter implements MediaStoragePort {
                 if (status < 200 || status >= 300) {
                     throw unavailable("đọc đầu file", HttpStatusCode.valueOf(status), null);
                 }
-                return in.readNBytes(maxBytes);
+                return readWithTimeout(in, maxBytes);
             }
         } catch (IOException e) {
             throw new StorageUnavailableException("Không kết nối được kho lưu trữ", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            throw new StorageUnavailableException("Bị ngắt khi đọc đầu file", e);
+        }
+    }
+
+    /** Đọc body có hạn giờ: server gửi header rồi treo thì đóng luồng, trả 503 thay vì giữ thread mãi. */
+    private static byte[] readWithTimeout(InputStream in, int maxBytes) throws IOException {
+        java.util.concurrent.CompletableFuture<byte[]> read = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return in.readNBytes(maxBytes);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+        try {
+            return read.get(HEAD_READ_TIMEOUT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            in.close();
+            read.cancel(true);
+            throw new StorageUnavailableException("Kho lưu trữ không trả dữ liệu đầu file kịp", e);
+        } catch (java.util.concurrent.ExecutionException e) {
+            throw new StorageUnavailableException("Không đọc được đầu file từ kho lưu trữ", e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            in.close();
             throw new StorageUnavailableException("Bị ngắt khi đọc đầu file", e);
         }
     }

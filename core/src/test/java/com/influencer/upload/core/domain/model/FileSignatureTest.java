@@ -56,6 +56,8 @@ class FileSignatureTest {
         assertThat(FileSignature.contentTypeMatches("application/octet-stream", "png")).isTrue();
         assertThat(FileSignature.contentTypeMatches("IMAGE/PNG; charset=binary", "png")).isTrue();
         assertThat(FileSignature.contentTypeMatches("image/jpg", "jpg")).isTrue();
+        assertThat(FileSignature.contentTypeMatches("image/x-png", "png")).isTrue();
+        assertThat(FileSignature.contentTypeMatches("image/jfif", "jpg")).isTrue();
         assertThat(FileSignature.contentTypeMatches("image/jpeg", "png")).isFalse();
         assertThat(FileSignature.contentTypeMatches("video/quicktime", "mp4")).isFalse();
         assertThat(FileSignature.normalize("JPEG")).isEqualTo("jpg");

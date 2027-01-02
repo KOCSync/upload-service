@@ -26,13 +26,16 @@ public final class FileSignature {
             "mp41", "mp42", "mp71", "avc1", "M4V ", "M4VH", "M4VP", "dash", "MSNV", "NDAS", "XAVC", "mmp4", "f4v ");
 
     /** Content-Type khai báo → loại file. application/octet-stream coi như không khai. */
-    private static final Map<String, String> CONTENT_TYPES = Map.of(
-            "image/jpeg", "jpg",
-            "image/jpg", "jpg",
-            "image/pjpeg", "jpg",
-            "image/png", "png",
-            "application/pdf", "pdf",
-            "video/mp4", "mp4");
+    private static final Map<String, String> CONTENT_TYPES = Map.ofEntries(
+            Map.entry("image/jpeg", "jpg"),
+            Map.entry("image/jpg", "jpg"),
+            Map.entry("image/pjpeg", "jpg"),
+            Map.entry("image/jfif", "jpg"),
+            Map.entry("image/png", "png"),
+            Map.entry("image/x-png", "png"),
+            Map.entry("application/pdf", "pdf"),
+            Map.entry("application/x-pdf", "pdf"),
+            Map.entry("video/mp4", "mp4"));
 
     private FileSignature() {
     }
