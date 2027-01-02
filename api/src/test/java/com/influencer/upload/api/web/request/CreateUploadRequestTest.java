@@ -229,13 +229,34 @@ class CreateUploadRequestTest extends ApiWebMvcTestBase {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"1", "true", "[\"a.pdf\"]", "{\"n\":\"a.pdf\"}"})
+    @ValueSource(strings = {"1", "1.5", "true", "false", "[\"a.pdf\"]", "{\"n\":\"a.pdf\"}"})
     void saiFormat_filenameSaiKiểu(String filename) throws Exception {
-        // Jackson ép số / boolean → chuỗi ("1", "true") rồi tới luật đuôi file; mảng / object → JSON không đọc được
+        // Số / boolean không bị ép thành chuỗi; mảng / object → JSON không đọc được. Tất cả → 400 malformed
         mvc.perform(post(URL).with(business()).contentType(JSON).content("""
                         {"purpose":"BUSINESS_CERTIFICATE","filename":%s,"size":1}""".formatted(filename)))
-                .andExpect(status().isBadRequest());
+                .andExpectAll(malformed());
         verify(files, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"purpose", "contentType"})
+    void saiFormat_sốHoặcBooleanVàoFieldChuỗi_400(String field) throws Exception {
+        for (String value : new String[]{"123", "0", "2.5", "true"}) {
+            String body = cert("a.pdf", 1).replace("}", ",\"" + field + "\":" + value + "}");
+            if ("purpose".equals(field)) {
+                body = """
+                        {"purpose":%s,"filename":"a.pdf","size":1}""".formatted(value);
+            }
+            mvc.perform(post(URL).with(business()).contentType(JSON).content(body)).andExpectAll(malformed());
+        }
+        verify(files, never()).save(any());
+    }
+
+    @Test
+    void happy_sizeDạngChuỗiSố_vẫnNhận() throws Exception {
+        // Chiều chuỗi → số giữ nguyên (FE/mobile có thể gửi "1024")
+        mvc.perform(post(URL).with(business()).contentType(JSON).content(cert("a.pdf", "\"1024\"")))
+                .andExpect(status().isCreated());
     }
 
     @ParameterizedTest

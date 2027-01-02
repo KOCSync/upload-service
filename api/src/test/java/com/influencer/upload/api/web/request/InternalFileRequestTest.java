@@ -229,6 +229,16 @@ class InternalFileRequestTest extends ApiWebMvcTestBase {
         }
 
         @ParameterizedTest
+        @ValueSource(strings = {"purpose", "entityType"})
+        void saiFormat_sốHoặcBooleanVàoFieldChuỗi_400(String field) throws Exception {
+            for (String value : new String[]{"123", "1.5", "true"}) {
+                String body = validAttach().replaceFirst("\"" + field + "\":\"[^\"]+\"", "\"" + field + "\":" + value);
+                mvc.perform(secret(post(url(fileId))).contentType(JSON).content(body)).andExpectAll(malformed());
+            }
+            verify(files, never()).save(any());
+        }
+
+        @ParameterizedTest
         @ValueSource(strings = {"ownerUserId", "entityId", "campaignId", "taskId"})
         void saiFormat_uuidTrongBody_400(String field) throws Exception {
             String body = validAttach().replaceFirst("\"" + field + "\":\"[^\"]+\"", "\"" + field + "\":\"not-a-uuid\"");
