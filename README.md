@@ -20,7 +20,11 @@ Mọi file ở delivery type **private**: không có link public, chỉ tải đ
 2. FE → POST multipart lên uploadUrl: mọi cặp trong params + file
         (file > 20 MB: chia chunk >= 5 MB, header X-Unique-Upload-Id + Content-Range, mọi chunk gửi cùng params)
 3. FE → POST /api/v1/uploads/{fileId}/complete
-        → service hỏi Admin API Cloudinary dung lượng / định dạng thật → READY, hoặc xoá + REJECTED (400 UPL_003)
+        → service hỏi Admin API Cloudinary dung lượng / định dạng thật (sai → xoá + REJECTED, 400 UPL_003)
+        → đọc 512 byte đầu file qua link ký + header Range (không tải cả video) và kiểm chữ ký file (magic bytes):
+          nội dung thật phải thuộc whitelist purpose, khớp đuôi file, khớp định dạng Cloudinary và Content-Type
+          khai báo (nếu có, trừ application/octet-stream). Sai → xoá + REJECTED (415 UPL_006); file rỗng → 422 UPL_007
+        → READY
 4. FE → API nghiệp vụ {…, fileId}  →  service đó gọi POST /api/v1/internal/files/{fileId}/attach
         (kiểm đúng chủ, đúng purpose, đúng campaign / task) → ATTACHED
 5. Xem: service nghiệp vụ kiểm quyền → GET /api/v1/internal/files/{fileId}/url?ttl=300 → link có hạn
@@ -42,7 +46,9 @@ Sau F5, FE gọi `GET /api/v1/uploads?purpose=&campaignId=&taskId=` để lấy 
 | GET | `/api/v1/internal/files/{fileId}/url?ttl=&attachment=` | nội bộ |
 | DELETE | `/api/v1/internal/files/{fileId}` | nội bộ |
 
-Mã lỗi: `UPL_001` 404, `UPL_002` 409 (chưa tải xong / hết hạn / sai trạng thái), `UPL_003` 400 (file thật sai), `UPL_004` 429 (quota), `UPL_005` 503 (Cloudinary chưa cấu hình / lỗi / cầu dao), `AUTH_001` 403.
+Mã lỗi: `UPL_001` 404, `UPL_002` 409 (chưa tải xong / hết hạn / sai trạng thái), `UPL_003` 400 (file thật sai dung lượng / định dạng Cloudinary), `UPL_004` 429 (quota), `UPL_005` 503 (Cloudinary chưa cấu hình / lỗi / cầu dao, kể cả không đọc được đầu file — file vẫn PENDING, gọi complete lại), `UPL_006` 415 (nội dung thật không khớp đuôi / loại khai báo / whitelist, vd file exe đổi đuôi .mp4), `UPL_007` 422 (file rỗng), `AUTH_001` 403.
+
+Chữ ký nhận ra: jpg `FF D8 FF`, png `89 50 4E 47 0D 0A 1A 0A`, pdf `%PDF-`, mp4 hộp `ftyp` với brand ISO (isom, iso2…, mp41, mp42, avc1, M4V, dash…). QuickTime (`qt  `), 3gp, HEIC không được nhận là mp4.
 
 ## Ghi đè file (event `upload.file-replaced`)
 

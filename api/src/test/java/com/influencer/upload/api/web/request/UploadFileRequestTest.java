@@ -42,9 +42,19 @@ class UploadFileRequestTest extends ApiWebMvcTestBase {
         return f;
     }
 
+    /** Đầu file mp4 thật (hộp ftyp, brand isom). */
+    private static final byte[] MP4_HEAD = {0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 2, 0,
+            'i', 's', 'o', 'm', 'm', 'p', '4', '1'};
+
     private void remote(long bytes, String format, String resourceType) {
+        remote(bytes, format, resourceType, MP4_HEAD);
+    }
+
+    private void remote(long bytes, String format, String resourceType, byte[] head) {
         when(storage.find(anyString(), anyString()))
                 .thenReturn(Optional.of(new RemoteResource(bytes, format, resourceType, 7L, 12.5)));
+        when(storage.readHead(anyString(), anyString(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(head);
     }
 
     // ================================================================== complete
@@ -156,6 +166,30 @@ class UploadFileRequestTest extends ApiWebMvcTestBase {
             mvc.perform(post(url(fileId)).with(koc(owner)))
                     .andExpectAll(error(400, "UPL_003"))
                     .andExpect(jsonPath("$.message").value("Sai loại file (image)"));
+        }
+
+        @Test
+        void nghiệpVụ_fileGiảĐổiĐuôi_415_UPL_006_vàXoáObject() throws Exception {
+            StoredFile f = pendingDraft();
+            // file exe đổi tên clip.mp4: Cloudinary vẫn báo mp4 nhưng đầu file là "MZ"
+            remote(MB, "mp4", "video", new byte[]{'M', 'Z', (byte) 0x90, 0, 3, 0, 0, 0});
+            mvc.perform(post(url(fileId)).with(koc(owner)))
+                    .andExpectAll(error(415, "UPL_006"))
+                    .andExpect(jsonPath("$.message").value("Nội dung file không phải mp4"));
+            assertThat(f.status()).isEqualTo(FileStatus.REJECTED);
+            verify(storage).destroy(f.publicId(), "video");
+            verify(storage).readHead(eq(f.publicId()), eq("video"), eq("mp4"), eq(512));
+        }
+
+        @Test
+        void nghiệpVụ_fileRỗng_422_UPL_007_vàXoáObject() throws Exception {
+            StoredFile f = pendingDraft();
+            remote(0, "mp4", "video", new byte[0]);
+            mvc.perform(post(url(fileId)).with(koc(owner)))
+                    .andExpectAll(error(422, "UPL_007"))
+                    .andExpect(jsonPath("$.message").value("File rỗng"));
+            assertThat(f.status()).isEqualTo(FileStatus.REJECTED);
+            verify(storage).destroy(f.publicId(), "video");
         }
 
         @Test

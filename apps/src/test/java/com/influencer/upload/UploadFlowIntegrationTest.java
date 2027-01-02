@@ -54,6 +54,12 @@ class UploadFlowIntegrationTest {
     /** public_id → {format, bytes, resource_type} — "trình duyệt" upload thẳng thì ghi vào đây. */
     private static final Map<String, Map<String, Object>> objects = new ConcurrentHashMap<>();
     private static final List<String> destroyed = new CopyOnWriteArrayList<>();
+    /** public_id → nội dung thật của object (để kiểm magic bytes qua link tải). */
+    private static final Map<String, byte[]> contents = new ConcurrentHashMap<>();
+    /** Header Range nhận được ở link tải. */
+    private static final List<String> ranges = new CopyOnWriteArrayList<>();
+    /** true: server giả bỏ qua Range, trả cả file. */
+    private static volatile boolean ignoreRange;
     private static volatile double usedPercent = 12.5;
     private static final HttpServer cloudinary = startFakeCloudinary();
 
@@ -103,6 +109,7 @@ class UploadFlowIntegrationTest {
                 .andExpect(status().isConflict());
         // Trình duyệt upload thẳng lên Cloudinary
         objects.put(publicId, Map.of("format", "pdf", "bytes", 118000, "resource_type", "image", "version", 17));
+        contents.put(publicId, "%PDF-1.7\n1 0 obj".getBytes(StandardCharsets.ISO_8859_1));
         // Người khác không thấy file
         mvc.perform(post("/api/v1/uploads/{id}/complete", fileId).with(user(UUID.randomUUID(), "business")))
                 .andExpect(status().isNotFound());
@@ -170,6 +177,81 @@ class UploadFlowIntegrationTest {
         assertThat(destroyed).contains(publicId);
         mvc.perform(get("/api/v1/uploads/{id}", fileId).with(user(owner, "koc")))
                 .andExpect(jsonPath("$.status").value("REJECTED"));
+    }
+
+    private String[] createDraft(UUID owner, String filename) throws Exception {
+        JsonNode ticket = JSON.readTree(mvc.perform(post("/api/v1/uploads").with(user(owner, "koc"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"purpose":"CONTENT_DRAFT","filename":"%s","size":5000000,"contentType":"video/mp4",
+                                 "campaignId":"%s"}""".formatted(filename, UUID.randomUUID())))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString());
+        return new String[]{ticket.get("fileId").asText(), ticket.get("params").get("public_id").asText()};
+    }
+
+    private static byte[] mp4(int size) {
+        byte[] out = new byte[size];
+        byte[] head = {0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 0, 0, 0, 0,
+                'i', 's', 'o', 'm', 'm', 'p', '4', '2'};
+        System.arraycopy(head, 0, out, 0, head.length);
+        return out;
+    }
+
+    @Test
+    void realMp4PassesReadingOnlyHeadEvenIfRangeIgnored() throws Exception {
+        UUID owner = UUID.randomUUID();
+        String[] a = createDraft(owner, "that.mp4");
+        objects.put(a[1], Map.of("format", "mp4", "bytes", 3_000_000, "resource_type", "video", "version", 1));
+        contents.put(a[1], mp4(3_000_000));
+        ranges.clear();
+        mvc.perform(post("/api/v1/uploads/{id}/complete", a[0]).with(user(owner, "koc")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("READY"));
+        assertThat(ranges).containsExactly("bytes=0-511");
+
+        // server bỏ qua Range, trả cả 3 MB: adapter vẫn chỉ đọc 512 byte đầu rồi đóng
+        ignoreRange = true;
+        try {
+            String[] b = createDraft(owner, "that2.mp4");
+            objects.put(b[1], Map.of("format", "mp4", "bytes", 3_000_000, "resource_type", "video", "version", 1));
+            contents.put(b[1], mp4(3_000_000));
+            mvc.perform(post("/api/v1/uploads/{id}/complete", b[0]).with(user(owner, "koc")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("READY"));
+        } finally {
+            ignoreRange = false;
+        }
+    }
+
+    @Test
+    void renamedFakeFileIsRejected415AndEmptyFile422() throws Exception {
+        UUID owner = UUID.randomUUID();
+        String[] fake = createDraft(owner, "video.mp4");
+        objects.put(fake[1], Map.of("format", "mp4", "bytes", 4000, "resource_type", "video", "version", 1));
+        contents.put(fake[1], "<html><script>alert(1)</script></html>".getBytes(StandardCharsets.UTF_8));
+        mvc.perform(post("/api/v1/uploads/{id}/complete", fake[0]).with(user(owner, "koc")))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.code").value("UPL_006"));
+        assertThat(destroyed).contains(fake[1]);
+        mvc.perform(get("/api/v1/uploads/{id}", fake[0]).with(user(owner, "koc")))
+                .andExpect(jsonPath("$.status").value("REJECTED"));
+
+        String[] empty = createDraft(owner, "rong.mp4");
+        objects.put(empty[1], Map.of("format", "mp4", "bytes", 0, "resource_type", "video", "version", 1));
+        contents.put(empty[1], new byte[0]);
+        mvc.perform(post("/api/v1/uploads/{id}/complete", empty[0]).with(user(owner, "koc")))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("UPL_007"));
+        assertThat(destroyed).contains(empty[1]);
+
+        // Cloudinary báo có dung lượng nhưng link tải trả 416 (không có byte nào)
+        String[] noBytes = createDraft(owner, "rong2.mp4");
+        objects.put(noBytes[1], Map.of("format", "mp4", "bytes", 10, "resource_type", "video", "version", 1));
+        contents.put(noBytes[1], new byte[0]);
+        mvc.perform(post("/api/v1/uploads/{id}/complete", noBytes[0]).with(user(owner, "koc")))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("UPL_007"));
     }
 
     @Test
@@ -254,6 +336,40 @@ class UploadFlowIntegrationTest {
                     body.put("public_id", parts[3]);
                     body.put("type", "private");
                     send(ex, 200, JSON.writeValueAsString(body));
+                } else if (path.endsWith("/download") && "GET".equals(ex.getRequestMethod())) {
+                    Map<String, String> query = parseQuery(ex.getRequestURI().getRawQuery());
+                    if (!API_KEY.equals(query.get("api_key"))
+                            || !CloudinarySigner.sign(query, SECRET).equals(query.get("signature"))) {
+                        send(ex, 401, "{}");
+                        return;
+                    }
+                    byte[] content = contents.get(query.get("public_id"));
+                    if (content == null) {
+                        send(ex, 404, "{}");
+                        return;
+                    }
+                    String range = ex.getRequestHeaders().getFirst("Range");
+                    ranges.add(String.valueOf(range));
+                    if (range != null && !ignoreRange) {
+                        if (content.length == 0) {
+                            ex.sendResponseHeaders(416, -1);
+                            ex.close();
+                            return;
+                        }
+                        int last = Integer.parseInt(range.substring(range.indexOf('-') + 1));
+                        int len = Math.min(content.length, last + 1);
+                        ex.getResponseHeaders().add("Content-Range", "bytes 0-" + (len - 1) + "/" + content.length);
+                        ex.sendResponseHeaders(206, len);
+                        ex.getResponseBody().write(content, 0, len);
+                    } else {
+                        ex.sendResponseHeaders(200, content.length == 0 ? -1 : content.length);
+                        try {
+                            ex.getResponseBody().write(content);
+                        } catch (IOException ignored) {
+                            // client đóng sớm sau khi đọc đủ phần đầu
+                        }
+                    }
+                    ex.close();
                 } else if (path.endsWith("/destroy") && "POST".equals(ex.getRequestMethod())) {
                     Map<String, String> form = parseQuery(new String(ex.getRequestBody().readAllBytes(),
                             StandardCharsets.UTF_8));

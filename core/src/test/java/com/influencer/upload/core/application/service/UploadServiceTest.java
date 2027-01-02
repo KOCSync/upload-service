@@ -7,7 +7,9 @@ import com.influencer.upload.core.application.port.in.UploadTicket;
 import com.influencer.upload.core.application.port.out.FileRepositoryPort;
 import com.influencer.upload.core.application.port.out.MediaStoragePort;
 import com.influencer.upload.core.application.port.out.TransactionRunner;
+import com.influencer.upload.core.domain.exception.EmptyFileException;
 import com.influencer.upload.core.domain.exception.FileNotFoundException;
+import com.influencer.upload.core.domain.exception.FileSignatureMismatchException;
 import com.influencer.upload.core.domain.exception.InvalidFileStateException;
 import com.influencer.upload.core.domain.exception.OperationNotPermittedException;
 import com.influencer.upload.core.domain.exception.QuotaExceededException;
@@ -318,6 +320,153 @@ class UploadServiceTest {
 
     // ------------------------------------------------------------------ fakes
 
+    // ------------------------------------------------------------------ chữ ký file (magic bytes)
+
+    static final byte[] MP4 = bytes(0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 2, 0,
+            'i', 's', 'o', 'm', 'm', 'p', '4', '1');
+    static final byte[] PDF = "%PDF-1.7\n%\u00e2\u00e3".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+    static final byte[] PNG = bytes(0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 'I', 'H', 'D', 'R');
+    static final byte[] JPG = bytes(0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 'J', 'F', 'I', 'F');
+    static final byte[] EXE = bytes('M', 'Z', 0x90, 0, 3, 0, 0, 0, 4, 0, 0, 0, 0xFF, 0xFF);
+
+    static byte[] bytes(int... values) {
+        byte[] out = new byte[values.length];
+        for (int i = 0; i < values.length; i++) {
+            out[i] = (byte) values[i];
+        }
+        return out;
+    }
+
+    static byte[] header(String format) {
+        return switch (format == null ? "" : format) {
+            case "mp4" -> MP4;
+            case "pdf" -> PDF;
+            case "png" -> PNG;
+            case "jpg", "jpeg" -> JPG;
+            default -> EXE;
+        };
+    }
+
+    private UploadTicket cert(String filename, String contentType) {
+        return service.createUpload(new Actor(KOC, "business"),
+                new CreateUploadCommand("BUSINESS_CERTIFICATE", filename, MB, contentType, null, null));
+    }
+
+    private void assertRejected(UploadTicket t) {
+        StoredFile f = files.byId.get(t.fileId());
+        assertThat(f.status()).isEqualTo(FileStatus.REJECTED);
+        assertThat(f.remoteDeletedAt()).isNotNull();
+        assertThat(storage.destroyed).contains(t.params().get("public_id"));
+    }
+
+    @Test
+    void completeAcceptsRealFilesReadingOnlyHead() {
+        UploadTicket video = draft(C1, T1);
+        storage.put(video.params().get("public_id"), new RemoteResource(90 * MB, "mp4", "video", 1, 30.0));
+        assertThat(service.complete(koc(KOC), video.fileId()).status()).isEqualTo(FileStatus.READY);
+        assertThat(storage.headReads).containsOnly(512);   // chỉ đọc 512 byte đầu dù video 90 MB
+
+        for (String[] c : new String[][]{{"giay.pdf", "application/pdf", "pdf"}, {"anh.png", "image/png", "png"},
+                {"anh.JPEG", "image/jpeg", "jpg"}, {"anh.jpg", null, "jpg"}, {"anh.jpg", "application/octet-stream", "jpg"}}) {
+            UploadTicket t = cert(c[0], c[1]);
+            storage.put(t.params().get("public_id"), new RemoteResource(MB, c[2], "image", 1, null));
+            assertThat(service.complete(new Actor(KOC, "business"), t.fileId()).status())
+                    .as(c[0]).isEqualTo(FileStatus.READY);
+        }
+    }
+
+    @Test
+    void completeAcceptsMp4WithCompatibleBrandOnly() {
+        UploadTicket t = draft(C1, T1);
+        byte[] head = bytes(0, 0, 0, 0x1C, 'f', 't', 'y', 'p', 'X', 'Y', 'Z', '1', 0, 0, 0, 1,
+                'a', 'b', 'c', 'd', 'm', 'p', '4', '2', 0, 0, 0, 8);
+        storage.put(t.params().get("public_id"), new RemoteResource(MB, "mp4", "video", 1, null), head);
+        assertThat(service.complete(koc(KOC), t.fileId()).status()).isEqualTo(FileStatus.READY);
+    }
+
+    @Test
+    void renamedFakeFileIsRejected415AndDestroyed() {
+        // exe đổi đuôi thành .mp4
+        UploadTicket exe = draft(C1, T1);
+        storage.put(exe.params().get("public_id"), new RemoteResource(MB, "mp4", "video", 1, null), EXE);
+        assertThatThrownBy(() -> service.complete(koc(KOC), exe.fileId()))
+                .isInstanceOf(FileSignatureMismatchException.class).hasMessageContaining("không phải mp4");
+        assertRejected(exe);
+
+        // QuickTime (.mov) đổi đuôi .mp4: hộp ftyp nhưng brand "qt  "
+        UploadTicket mov = draft(C2, T1);
+        storage.put(mov.params().get("public_id"), new RemoteResource(MB, "mp4", "video", 1, null),
+                bytes(0, 0, 0, 0x14, 'f', 't', 'y', 'p', 'q', 't', ' ', ' ', 0, 0, 2, 0, 'q', 't', ' ', ' '));
+        assertThatThrownBy(() -> service.complete(koc(KOC), mov.fileId()))
+                .isInstanceOf(FileSignatureMismatchException.class);
+        assertRejected(mov);
+
+        // png đổi đuôi thành .pdf (png vẫn trong whitelist nhưng không khớp đuôi)
+        UploadTicket pngAsPdf = cert("giay.pdf", "application/pdf");
+        storage.put(pngAsPdf.params().get("public_id"), new RemoteResource(MB, "pdf", "image", 1, null), PNG);
+        assertThatThrownBy(() -> service.complete(new Actor(KOC, "business"), pngAsPdf.fileId()))
+                .isInstanceOf(FileSignatureMismatchException.class).hasMessageContaining("đuôi file là .pdf");
+        assertRejected(pngAsPdf);
+
+        // mp4 đổi đuôi .jpg lên purpose ảnh: mp4 không thuộc whitelist giấy chứng nhận
+        UploadTicket mp4AsJpg = cert("anh.jpg", "image/jpeg");
+        storage.put(mp4AsJpg.params().get("public_id"), new RemoteResource(MB, "jpg", "image", 1, null), MP4);
+        assertThatThrownBy(() -> service.complete(new Actor(KOC, "business"), mp4AsJpg.fileId()))
+                .isInstanceOf(FileSignatureMismatchException.class).hasMessageContaining("không phải jpg, pdf, png");
+        assertRejected(mp4AsJpg);
+    }
+
+    @Test
+    void contentTypeOrCloudinaryFormatMismatchIsRejected() {
+        UploadTicket wrongCt = cert("anh.png", "image/jpeg");
+        storage.put(wrongCt.params().get("public_id"), new RemoteResource(MB, "png", "image", 1, null));
+        assertThatThrownBy(() -> service.complete(new Actor(KOC, "business"), wrongCt.fileId()))
+                .isInstanceOf(FileSignatureMismatchException.class).hasMessageContaining("khai báo image/jpeg");
+        assertRejected(wrongCt);
+
+        UploadTicket unknownCt = cert("anh.png", "image/gif");
+        storage.put(unknownCt.params().get("public_id"), new RemoteResource(MB, "png", "image", 1, null));
+        assertThatThrownBy(() -> service.complete(new Actor(KOC, "business"), unknownCt.fileId()))
+                .isInstanceOf(FileSignatureMismatchException.class);
+
+        // đuôi .png, Cloudinary nhận là jpg (đều trong whitelist) nhưng đầu file là png
+        UploadTicket wrongFormat = cert("anh.png", "image/png");
+        storage.put(wrongFormat.params().get("public_id"), new RemoteResource(MB, "jpg", "image", 1, null), PNG);
+        assertThatThrownBy(() -> service.complete(new Actor(KOC, "business"), wrongFormat.fileId()))
+                .isInstanceOf(FileSignatureMismatchException.class).hasMessageContaining("kho lưu trữ nhận là jpg");
+        assertRejected(wrongFormat);
+    }
+
+    @Test
+    void emptyFileIsRejected422AndDestroyed() {
+        UploadTicket zero = draft(C1, T1);
+        storage.put(zero.params().get("public_id"), new RemoteResource(0, "mp4", "video", 1, null), new byte[0]);
+        assertThatThrownBy(() -> service.complete(koc(KOC), zero.fileId()))
+                .isInstanceOf(EmptyFileException.class).hasMessageContaining("rỗng");
+        assertRejected(zero);
+        assertThat(storage.headReads).isEmpty();   // 0 byte: không cần đọc
+
+        // Cloudinary báo có dung lượng nhưng đọc đầu file không được byte nào
+        UploadTicket noBytes = draft(C2, T1);
+        storage.put(noBytes.params().get("public_id"), new RemoteResource(MB, "mp4", "video", 1, null), new byte[0]);
+        assertThatThrownBy(() -> service.complete(koc(KOC), noBytes.fileId()))
+                .isInstanceOf(EmptyFileException.class);
+        assertRejected(noBytes);
+    }
+
+    @Test
+    void headReadFailureKeepsFilePendingForRetry() {
+        UploadTicket t = draft(C1, T1);
+        storage.put(t.params().get("public_id"), new RemoteResource(MB, "mp4", "video", 1, null));
+        storage.headFailure = true;
+        assertThatThrownBy(() -> service.complete(koc(KOC), t.fileId()))
+                .isInstanceOf(StorageUnavailableException.class);
+        assertThat(files.byId.get(t.fileId()).status()).isEqualTo(FileStatus.PENDING);
+        assertThat(storage.destroyed).isEmpty();
+        storage.headFailure = false;
+        assertThat(service.complete(koc(KOC), t.fileId()).status()).isEqualTo(FileStatus.READY);
+    }
+
     static final class MutableClock extends Clock {
         private Instant now;
 
@@ -347,12 +496,31 @@ class UploadServiceTest {
 
     static final class FakeStorage implements MediaStoragePort {
         final Map<String, RemoteResource> objects = new HashMap<>();
+        /** Nội dung đầu file; không đặt thì sinh header đúng theo format của RemoteResource. */
+        final Map<String, byte[]> heads = new HashMap<>();
+        final List<Integer> headReads = new ArrayList<>();
         final List<String> destroyed = new ArrayList<>();
         boolean configured = true;
+        boolean headFailure;
         double usage = 10;
 
         void put(String publicId, RemoteResource r) {
             objects.put(publicId, r);
+        }
+
+        void put(String publicId, RemoteResource r, byte[] head) {
+            objects.put(publicId, r);
+            heads.put(publicId, head);
+        }
+
+        @Override
+        public byte[] readHead(String publicId, String resourceType, String format, int maxBytes) {
+            if (headFailure) {
+                throw new StorageUnavailableException("Không kết nối được kho lưu trữ");
+            }
+            headReads.add(maxBytes);
+            byte[] head = heads.containsKey(publicId) ? heads.get(publicId) : header(format);
+            return java.util.Arrays.copyOf(head, Math.min(head.length, maxBytes));
         }
 
         @Override

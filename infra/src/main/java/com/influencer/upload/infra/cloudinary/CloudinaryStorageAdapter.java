@@ -17,9 +17,14 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Iterator;
@@ -38,6 +43,7 @@ import java.util.TreeMap;
  *   <li>find: Admin API {@code GET /v1_1/<cloud>/resources/<resource_type>/private/<public_id>} (Basic Auth;
  *       gói free 500 request / giờ)</li>
  *   <li>destroy: Upload API {@code POST /v1_1/<cloud>/<resource_type>/destroy} (đã ký)</li>
+ *   <li>readHead: GET link tải có chữ ký + header Range, chỉ đọc vài trăm byte đầu (kiểm magic bytes)</li>
  *   <li>downloadUrl: {@code /v1_1/<cloud>/<resource_type>/download?...&expires_at=} (private_download_url)</li>
  *   <li>usage: Admin API {@code GET /v1_1/<cloud>/usage}</li>
  * </ul>
@@ -53,6 +59,8 @@ public class CloudinaryStorageAdapter implements MediaStoragePort {
     private final CloudinaryProperties props;
     private final RestClient client;
     private final ObjectMapper mapper;
+    private final HttpClient headClient;
+    private static final Duration HEAD_READ_TIMEOUT = Duration.ofSeconds(20);
 
     public CloudinaryStorageAdapter(CloudinaryProperties props, ObjectMapper mapper) {
         this.props = props;
@@ -61,6 +69,10 @@ public class CloudinaryStorageAdapter implements MediaStoragePort {
         factory.setConnectTimeout(5_000);
         factory.setReadTimeout(20_000);
         this.client = RestClient.builder().requestFactory(factory).build();
+        this.headClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build();
     }
 
     @Override
@@ -105,6 +117,66 @@ public class CloudinaryStorageAdapter implements MediaStoragePort {
             throw unavailable("tra cứu file", e.getStatusCode(), e);
         } catch (RestClientException | IOException e) {
             throw new StorageUnavailableException("Không kết nối được kho lưu trữ", e);
+        }
+    }
+
+    /**
+     * GET link tải có chữ ký (hạn 60 giây) với {@code Range: bytes=0-(maxBytes-1)}; dù server bỏ qua Range
+     * cũng chỉ đọc tối đa {@code maxBytes} byte rồi đóng luồng (java.net.http huỷ phần còn lại, không drain),
+     * không đưa cả file vào RAM.
+     */
+    @Override
+    public byte[] readHead(String publicId, String resourceType, String format, int maxBytes) {
+        if (maxBytes <= 0) {
+            throw new IllegalArgumentException("maxBytes phải > 0");
+        }
+        String url = downloadUrl(publicId, resourceType, format, Instant.now().plusSeconds(60), false);
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(20))
+                .header(HttpHeaders.RANGE, "bytes=0-" + (maxBytes - 1))
+                .GET()
+                .build();
+        try {
+            HttpResponse<InputStream> response = headClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            try (InputStream in = response.body()) {
+                int status = response.statusCode();
+                if (status == 416) {
+                    return new byte[0];   // object rỗng: không có byte nào trong khoảng yêu cầu
+                }
+                if (status < 200 || status >= 300) {
+                    throw unavailable("đọc đầu file", HttpStatusCode.valueOf(status), null);
+                }
+                return readWithTimeout(in, maxBytes);
+            }
+        } catch (IOException e) {
+            throw new StorageUnavailableException("Không kết nối được kho lưu trữ", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new StorageUnavailableException("Bị ngắt khi đọc đầu file", e);
+        }
+    }
+
+    /** Đọc body có hạn giờ: server gửi header rồi treo thì đóng luồng, trả 503 thay vì giữ thread mãi. */
+    private static byte[] readWithTimeout(InputStream in, int maxBytes) throws IOException {
+        java.util.concurrent.CompletableFuture<byte[]> read = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                return in.readNBytes(maxBytes);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+        try {
+            return read.get(HEAD_READ_TIMEOUT.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            in.close();
+            read.cancel(true);
+            throw new StorageUnavailableException("Kho lưu trữ không trả dữ liệu đầu file kịp", e);
+        } catch (java.util.concurrent.ExecutionException e) {
+            throw new StorageUnavailableException("Không đọc được đầu file từ kho lưu trữ", e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            in.close();
+            throw new StorageUnavailableException("Bị ngắt khi đọc đầu file", e);
         }
     }
 

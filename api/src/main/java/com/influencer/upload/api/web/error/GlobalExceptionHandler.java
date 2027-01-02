@@ -1,6 +1,8 @@
 package com.influencer.upload.api.web.error;
 
+import com.influencer.upload.core.domain.exception.EmptyFileException;
 import com.influencer.upload.core.domain.exception.FileNotFoundException;
+import com.influencer.upload.core.domain.exception.FileSignatureMismatchException;
 import com.influencer.upload.core.domain.exception.InvalidFileStateException;
 import com.influencer.upload.core.domain.exception.OperationNotPermittedException;
 import com.influencer.upload.core.domain.exception.QuotaExceededException;
@@ -45,6 +47,8 @@ public class GlobalExceptionHandler {
         CODE_BY_EXCEPTION.put(FileNotFoundException.class, ErrorCode.UPL_001);
         CODE_BY_EXCEPTION.put(InvalidFileStateException.class, ErrorCode.UPL_002);
         CODE_BY_EXCEPTION.put(UploadRejectedException.class, ErrorCode.UPL_003);
+        CODE_BY_EXCEPTION.put(FileSignatureMismatchException.class, ErrorCode.UPL_006);
+        CODE_BY_EXCEPTION.put(EmptyFileException.class, ErrorCode.UPL_007);
         CODE_BY_EXCEPTION.put(QuotaExceededException.class, ErrorCode.UPL_004);
         CODE_BY_EXCEPTION.put(StorageUnavailableException.class, ErrorCode.UPL_005);
         CODE_BY_EXCEPTION.put(OperationNotPermittedException.class, ErrorCode.AUTH_001);

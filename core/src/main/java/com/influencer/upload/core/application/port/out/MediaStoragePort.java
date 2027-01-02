@@ -20,6 +20,12 @@ public interface MediaStoragePort {
     /** Thông tin thật của object; rỗng nếu chưa có. */
     Optional<RemoteResource> find(String publicId, String resourceType);
 
+    /**
+     * Đọc tối đa {@code maxBytes} byte đầu của object (Range request, không tải cả file) để kiểm chữ ký file.
+     * Object rỗng trả mảng rỗng.
+     */
+    byte[] readHead(String publicId, String resourceType, String format, int maxBytes);
+
     /** Xoá object; không có cũng coi là xong. */
     void destroy(String publicId, String resourceType);
 
