@@ -11,12 +11,16 @@ import com.influencer.upload.core.application.port.in.UploadUseCase;
 import com.influencer.upload.core.application.port.out.FileRepositoryPort;
 import com.influencer.upload.core.application.port.out.MediaStoragePort;
 import com.influencer.upload.core.application.port.out.TransactionRunner;
+import com.influencer.upload.core.domain.exception.DomainException;
+import com.influencer.upload.core.domain.exception.EmptyFileException;
 import com.influencer.upload.core.domain.exception.FileNotFoundException;
+import com.influencer.upload.core.domain.exception.FileSignatureMismatchException;
 import com.influencer.upload.core.domain.exception.InvalidFileStateException;
 import com.influencer.upload.core.domain.exception.OperationNotPermittedException;
 import com.influencer.upload.core.domain.exception.QuotaExceededException;
 import com.influencer.upload.core.domain.exception.StorageUnavailableException;
 import com.influencer.upload.core.domain.exception.UploadRejectedException;
+import com.influencer.upload.core.domain.model.FileSignature;
 import com.influencer.upload.core.domain.model.FileStatus;
 import com.influencer.upload.core.domain.model.PurposeRule;
 import com.influencer.upload.core.domain.model.RemoteResource;
@@ -130,16 +134,13 @@ public class UploadService implements UploadUseCase, InternalFileUseCase {
         String reason = violation(rule, remote);
         String who = user(actor.userId());
         if (reason != null) {
-            tx.inTransaction(() -> {
-                StoredFile locked = lock(fileId);
-                if (locked.status() == FileStatus.PENDING) {
-                    locked.reject(reason, remote, clock.instant(), who);
-                    files.save(locked);
-                }
-                return null;
-            });
-            destroyQuietly(fileId, who);
-            throw new UploadRejectedException(reason);
+            throw rejectAndDestroy(fileId, remote, who, new UploadRejectedException(reason));
+        }
+        DomainException badContent = contentViolation(rule, file, remote);
+        if (badContent != null) {
+            log.log(System.Logger.Level.INFO, "Từ chối file " + fileId + " (" + file.purpose() + "): "
+                    + badContent.getMessage());
+            throw rejectAndDestroy(fileId, remote, who, badContent);
         }
         return tx.inTransaction(() -> {
             StoredFile locked = lock(fileId);
@@ -306,6 +307,53 @@ public class UploadService implements UploadUseCase, InternalFileUseCase {
         }
         if (remote.bytes() > rule.maxBytes()) {
             return "File vượt " + megabytes(rule.maxBytes()) + " MB";
+        }
+        return null;
+    }
+
+    /** File chuyển REJECTED (nếu còn PENDING), xoá object, trả lại exception để ném. */
+    private DomainException rejectAndDestroy(UUID fileId, RemoteResource remote, String who, DomainException error) {
+        tx.inTransaction(() -> {
+            StoredFile locked = lock(fileId);
+            if (locked.status() == FileStatus.PENDING) {
+                locked.reject(error.getMessage(), remote, clock.instant(), who);
+                files.save(locked);
+            }
+            return null;
+        });
+        destroyQuietly(fileId, who);
+        return error;
+    }
+
+    /**
+     * Kiểm nội dung thật: chỉ đọc {@link FileSignature#HEAD_BYTES} byte đầu (không tải cả video).
+     * Rỗng → {@link EmptyFileException}; chữ ký không nhận ra, không thuộc whitelist purpose, không khớp đuôi file,
+     * Content-Type khai báo hoặc định dạng Cloudinary → {@link FileSignatureMismatchException}. Hợp lệ → null.
+     */
+    private DomainException contentViolation(PurposeRule rule, StoredFile file, RemoteResource remote) {
+        if (remote.bytes() <= 0) {
+            return new EmptyFileException("File rỗng");
+        }
+        byte[] head = storage.readHead(file.publicId(), file.resourceType(), remote.format(), FileSignature.HEAD_BYTES);
+        if (head == null || head.length == 0) {
+            return new EmptyFileException("File rỗng");
+        }
+        String actual = FileSignature.detect(head).orElse(null);
+        if (actual == null || !rule.allows(actual)) {
+            return new FileSignatureMismatchException("Nội dung file không phải "
+                    + String.join(", ", rule.formats().stream().sorted().toList()));
+        }
+        String declaredExt = PurposeRule.extensionOf(file.originalFilename());
+        if (!actual.equals(declaredExt)) {
+            return new FileSignatureMismatchException("Nội dung file là " + actual + " nhưng đuôi file là ." + declaredExt);
+        }
+        if (!actual.equals(FileSignature.normalize(remote.format()))) {
+            return new FileSignatureMismatchException("Nội dung file là " + actual + " nhưng kho lưu trữ nhận là "
+                    + remote.format());
+        }
+        if (!FileSignature.contentTypeMatches(file.contentType(), actual)) {
+            return new FileSignatureMismatchException("Nội dung file là " + actual + " nhưng khai báo "
+                    + file.contentType());
         }
         return null;
     }

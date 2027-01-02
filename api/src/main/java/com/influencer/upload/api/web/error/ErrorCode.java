@@ -16,6 +16,10 @@ public enum ErrorCode {
     UPL_004("UPL_004", HttpStatus.TOO_MANY_REQUESTS, "Too Many Requests"),
     /** Cloudinary chưa cấu hình / lỗi / cầu dao dung lượng đang ngắt. */
     UPL_005("UPL_005", HttpStatus.SERVICE_UNAVAILABLE, "Service Unavailable"),
+    /** Nội dung thật (magic bytes) không khớp đuôi file / Content-Type / định dạng được nhận — đã xoá. */
+    UPL_006("UPL_006", HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported Media Type"),
+    /** File rỗng (0 byte) — đã xoá. */
+    UPL_007("UPL_007", HttpStatus.UNPROCESSABLE_ENTITY, "Unprocessable Entity"),
     NOT_FOUND("NOT_FOUND", HttpStatus.NOT_FOUND, "Not Found"),
     REQ_001("REQ_001", HttpStatus.BAD_REQUEST, "Bad Request"),
     REQ_002("REQ_002", HttpStatus.BAD_REQUEST, "Bad Request"),
